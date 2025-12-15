@@ -1,0 +1,452 @@
+import nltk
+import os
+from tqdm import tqdm
+from collections import Counter
+import math
+from nltk.stem import PorterStemmer
+
+
+
+class Preprocessor:
+    """
+    A class for text preprocessing tasks such as tokenization, stemming, and filtering stop words.
+
+    Attributes:
+        stop_words (set): A set of common stop words to be filtered out during tokenization.
+        ps (nltk.stem.PorterStemmer): An instance of the Porter Stemmer for word stemming.
+    """
+    def __init__(self,stop_words=None, stemmer=nltk.stem.PorterStemmer()):
+        """
+        Initializes the Preprocessor object by defining the set of stop words and creating a Porter Stemmer instance.
+        """
+        if stop_words is None:
+            self.stop_words = { 'a', 'an', 'and', 'are', 'as', 'at', 'be', 'by', 
+                                'for', 'from', 'has', 'he', 'in', 'is', 'it', 'its',
+                                'of', 'on', 'that', 'the', 'to', 'was', 
+                                'were', 'will', 'with'}
+        else:
+            self.stop_words = stop_words
+        self.stemmer = stemmer
+    
+    def tokenize(self, text):
+        """
+        This function tokenizes the input text into words using the NLTK (Natural Language Toolkit) 
+        word tokenizer. The NLTK word tokenizer is capable of handling various types of text, 
+        including contractions and punctuations, and produces a list of individual words.
+        
+        Parameters:
+            text (str): The input text to be tokenized.
+            
+        Returns:
+            list: A list of tokens obtained by splitting the input text into words.
+          
+        """
+        ## START YOU CODE HERE
+        tokenized_text = nltk.word_tokenize(text)
+        ## END
+        return tokenized_text
+    
+    def stem(self, token):
+        """
+        This function utilizes the Porter Stemmer algorithm to reduce the input token
+        to its root or base form. Stemming is a common text processing technique that 
+        helps in simplifying words to their common base, enhancing the efficiency and 
+        effectiveness of text analysis tasks.
+        
+        Parameters:
+            token (str): The token to be stemmed.
+            
+        Returns:
+            str: The stemmed version of the input token.
+       
+        """
+        ## START YOU CODE HERE
+        stemmer = PorterStemmer()
+    
+        # Stem the token
+        stemmed_token = stemmer.stem(token)
+        ## END
+        return stemmed_token
+        
+    
+    def is_apt_word(self, token):
+        """
+        This function determines the appropriateness of a token based on two criteria:
+            1. It should consist of letters only (not include punctuation, numbers, or dates).
+            2. It should not be a common stop word.
+        
+        Parameters:
+            token (str): The token to be checked.
+        
+        Returns:
+            bool: True if the token consists of letters only and is not a stop word, 
+                  False otherwise.
+        """
+        if token.isalpha() and token.lower() not in self.stop_words:
+            return True
+        else:
+            return False
+
+    
+    def preprocess(self, text, lower=True):
+        """
+        This function preprocesses the input text by first tokenizing it and optionally converting
+        it to lowercase. Then, it removes any inappropriate words (stop words, non-letter characters)
+        and applies stemming to the remaining tokens.
+        
+        Parameters:
+            text (str): The input text to be preprocessed.
+            lower (bool, optional): If True, converts the text to lowercase before processing.
+                                     Default is True.
+                                     
+        Returns:
+            list: A list of preprocessed and tokenized words, after removing stop words and stemming.
+       
+        """
+        if lower:
+            tokens = self.tokenize(text.lower())
+        else:
+            tokens = self.tokenize(text)
+        if self.stemmer!= None:
+            return [self.stem(token) for token in tokens if self.is_apt_word(token)]
+        else:
+            return [token for token in tokens if self.is_apt_word(token)]
+        
+class Indexer:
+    """
+    The Indexer class is responsible for managing document indexing.
+
+    Attributes:
+    - collection_path (str): The path to the document collection.
+    - doc_id_to_filename (dict): Dictionary mapping document IDs to filenames.
+    - filename_to_doc_id (dict): Dictionary mapping filenames to document IDs.
+    - inverted_index (dict): Inverted index containing terms and their corresponding postings lists.
+    - document_term_vector (dict): Vector representation of document terms.
+    - collection_freq (dict): Dictionary storing the frequency of terms in the entire collection.
+    - doc_freq (dict): Dictionary storing the document frequency of terms.
+    - doc_lengths (dict): Dictionary storing the length of each document.
+    - prep (Preprocessor): Preprocessor instance for text processing.
+
+    Methods:
+    - __init__(self, collection_path): Initializes the Indexer with the path to the document collection.
+    """
+
+    def __init__(self, collection_path):   
+        # Initialize attributes
+        self.collection_path = collection_path
+        self.doc_id_to_filename = {} 
+        self.filename_to_doc_id = {} 
+        self.inverted_index = {}
+        self.document_term_vector = {}
+        self.collection_freq = {}    
+        self.doc_freq = {}    
+        self.doc_lengths = {}
+        # Instantiate a Preprocessor for text processing
+        self.prep = Preprocessor()
+        
+    
+    def index(self):
+        """
+        Recursively read all files in the given directory and its subdirectories.
+        """
+        total_files = sum([len(files) for _, _, files in os.walk(self.collection_path)])
+        with tqdm(total=total_files, desc="Processing Files") as pbar:
+            for foldername, subfolders, filenames in os.walk(self.collection_path):
+                for filename in filenames:
+                    if filename.endswith('.txt'):
+                        file_path = os.path.join(foldername, filename)
+                        with open(file_path, 'r') as file:
+                            text = file.read()
+                            doc_id = len(self.doc_id_to_filename)
+                            self.doc_id_to_filename[doc_id] = os.path.splitext(filename)[0]
+                            self.filename_to_doc_id[filename] = doc_id
+                            self.index_doc(text, doc_id)
+                   
+                pbar.update(len(filenames))
+                
+        for token in self.inverted_index.keys():
+            sorted_posting = dict(sorted(self.inverted_index[token].items(), key=lambda item: item[0]))
+            self.inverted_index[token] = sorted_posting
+
+        
+    def index_doc(self, text, doc_id):
+        """
+        Indexes a document by preprocessing its text and updating the index stuctures.
+
+        Parameters:
+        - text (str): The text content of the document.
+        - doc_id (str): The unique identifier for the document.
+
+        """
+        tokens = self.prep.preprocess(text)
+    
+        # Step 2: Update document-term vector and document length
+        term_freq = Counter(tokens)  # Count frequency of each term in the document
+        self.document_term_vector[doc_id] = term_freq
+        self.doc_lengths[doc_id] = len(tokens)  # Document length is the total number of tokens
+    
+        # Step 3: Update inverted index, collection frequency, and document frequency
+        for token, freq in term_freq.items():
+            # Update inverted index
+            if token not in self.inverted_index:
+                self.inverted_index[token] = {}
+            self.inverted_index[token][doc_id] = freq
+        
+            # Update collection frequency
+            self.collection_freq[token] = self.collection_freq.get(token, 0) + freq
+        
+            # Update document frequency
+            self.doc_freq[token] = self.doc_freq.get(token, 0) + 1
+
+
+def vsm_log_freq(indexer, query_tokens, docs):
+    """
+    Calculate the Vector Space Model (VSM) scores using Log Frequency Ranking for a query and a given set of documents.
+
+    Args:
+        indexer (Indexer): An instance of the Indexer class containing the inverted index.
+        query_tokens (dict): A dictionary representing the query with terms as keys and their frequencies as values.
+        docs (list): A list of document IDs for which the scores need to be calculated.
+
+    Returns:
+        dict: A dictionary containing document IDs as keys and their corresponding scores as values.
+    """
+    results = {}
+
+    for doc_id in docs:
+        score = 0.0
+
+        # Iterate over each term in the query
+        for term in query_tokens:
+            if term in indexer.inverted_index and doc_id in indexer.inverted_index[term]:
+                # Term frequency in the document
+                tf_td = indexer.inverted_index[term][doc_id]
+
+                # Calculate the log frequency weight
+                log_freq = 1 + math.log10(tf_td)
+
+                # Accumulate the score
+                score += log_freq
+
+        # Store the score for the document
+        results[doc_id] = score
+
+    return results
+
+
+def vsm_jaccard(indexer, query_tokens, docs):
+    """
+    Calculate the Jaccard similarity coefficients for a given set of documents using the Vector Space Model (VSM).
+
+    Args:
+        indexer (Indexer): An instance of the Indexer class containing the inverted index.
+        query_tokens (dict): A dictionary representing the query with terms as keys and their frequencies as values.
+        docs (list): A list of document IDs for which the scores need to be calculated.
+
+    Returns:
+        dict: A dictionary containing document IDs as keys and their corresponding scores as values.
+    """
+    results = {}
+    
+    # Get the set of query terms
+    query_terms = set(query_tokens.keys())
+
+    # Iterate over each document in the provided list
+    for doc_id in docs:
+        # Get the set of terms in the document
+        doc_terms = set(indexer.document_term_vector[doc_id].keys())
+
+        # Calculate the intersection and union
+        intersection = query_terms.intersection(doc_terms)
+        union = query_terms.union(doc_terms)
+
+        # Calculate the Jaccard similarity
+        if len(union) > 0:
+            jaccard_sim = len(intersection) / len(union)
+        else:
+            jaccard_sim = 0.0
+
+        # Store the score for the document
+        results[doc_id] = jaccard_sim
+    
+    return results
+
+
+def vsm_cosine(indexer, query_tokens, docs):
+    """
+    Calculate Vector Space Model (VSM) scores using the Cosine Similarity measure for a given set of documents.
+
+    Args:
+        indexer (Indexer): An instance of the Indexer class containing the inverted index.
+        query_tokens (dict): A dictionary representing the query with terms as keys and their frequencies as values.
+        docs (list): A list of document IDs for which the scores need to be calculated.
+
+    Returns:
+        dict: A dictionary containing document IDs as keys and their corresponding scores as values.
+    """
+    results = {}
+    
+    total_docs = len(indexer.doc_lengths)
+    
+    # Compute query vector magnitude using TF-IDF
+    query_tfidf = {}
+    for term, tf_q in query_tokens.items():
+        if term in indexer.doc_freq and indexer.doc_freq[term] > 0:
+            idf = math.log10(total_docs / indexer.doc_freq[term])  # No +1 to avoid division by zero
+            query_tfidf[term] = (1 + math.log10(tf_q)) * idf if tf_q > 0 else 0
+    
+    query_norm = math.sqrt(sum(weight ** 2 for weight in query_tfidf.values()))
+    
+    for doc_id in docs:
+        numerator = 0
+        doc_tfidf = {}
+        doc_norm = 0
+        
+        # Compute document vector using TF-IDF
+        for term, tf_td in indexer.document_term_vector[doc_id].items():
+            if term in indexer.doc_freq and indexer.doc_freq[term] > 0:
+                idf = math.log10(total_docs / indexer.doc_freq[term])
+                doc_tfidf[term] = (1 + math.log10(tf_td)) * idf if tf_td > 0 else 0
+                doc_norm += doc_tfidf[term] ** 2
+        
+        doc_norm = math.sqrt(doc_norm)
+        
+        # Compute dot product of query and document term vectors
+        for term, weight_q in query_tfidf.items():
+            if term in doc_tfidf:
+                numerator += weight_q * doc_tfidf[term]
+        
+        # Compute cosine similarity
+        if doc_norm != 0 and query_norm != 0:
+            results[doc_id] = numerator / (doc_norm * query_norm)
+        else:
+            results[doc_id] = 0.0
+    
+    return results
+
+
+class Retrieval:
+
+    def __init__(self, indexer, prep):
+        """
+        Constructor for the Retrieval class.
+
+        Parameters:
+        - indexer: The inverted index and document frequency indexer.
+        - prep: The preprocessor for query and document text.
+        """
+        self.indexer = indexer
+        self.prep = prep
+    
+    def prepare_query(self, raw_query):
+        """
+        Preprocesses the raw query using the preprocessor and counts token frequencies.
+
+        Parameters:
+        - raw_query: The raw query string.
+
+        Returns:
+        A dictionary with token frequencies in the query.
+        """
+        # Pre-process query the same way as documents
+        query = self.prep.preprocess(raw_query)
+        # Count frequency
+        return dict(Counter(query))
+
+    def intersect_two_postings(self, posting_1, posting_2):
+        """
+        Computes the intersection between two posting lists.
+
+        Parameters:
+        - posting_1: The first posting list.
+        - posting_2: The second posting list.
+
+        Returns:
+        A list containing the common elements between posting_1 and posting_2.
+        """
+        answer = []
+        i, j = 0, 0
+        len_1, len_2 = len(posting_1), len(posting_2)
+
+        while i < len_1 and j < len_2:
+            if posting_1[i] == posting_2[j]:
+                answer.append(posting_1[i])
+                i += 1
+                j += 1
+            elif posting_1[i] < posting_2[j]:
+                i += 1
+            else:
+                j += 1
+        return answer
+
+    def intersect_postings(self, postings, doc_freq):
+        """
+        Computes the intersection of multiple posting lists.
+
+        Parameters:
+        - postings: A dictionary of posting lists for each token.
+        - doc_freq: A dictionary of document frequencies for each token.
+
+        Returns:
+        A sorted list of documents that satisfy the intersection condition.
+        """
+        sorted_docs = sorted(doc_freq, key=doc_freq.get)
+        merge = list(postings[sorted_docs[0]].keys())           
+        for token in sorted_docs[1:]:
+            merge = self.intersect_two_postings(merge, list(postings[token].keys()))
+        return sorted(merge)
+
+    def union_postings(self, postings):
+        """
+        Computes the union of multiple posting lists.
+
+        Parameters:
+        - postings: A dictionary of posting lists for each token.
+
+        Returns:
+        A sorted list of documents that satisfy the union condition.
+        """
+        answer = set()
+    
+        # Iterate through each posting list and add document IDs to the set
+        for token in postings:
+            answer.update(postings[token].keys())
+    
+        # Convert the set to a sorted list
+        return sorted(answer)
+
+    def boolean_retrieval(self, query, ir_model='boolean', operator='OR'):
+        """
+        Performs boolean retrieval for the given query.
+
+        Parameters:
+        - query: The user query string.
+        - ir_model: The information retrieval model to be used.
+        - operator: The boolean operator ('AND' or 'OR') for combining query terms.
+
+        Returns:
+        A dictionary of sorted documents based on the relevance score.
+        """
+        query_tokens = self.prepare_query(query)
+        postings = {}
+        doc_freq = {}
+        retrieved_docs = []
+        for token in query_tokens.keys():
+            if token in self.indexer.inverted_index.keys():
+                postings[token] = self.indexer.inverted_index[token]
+                doc_freq[token] = self.indexer.doc_freq[token]
+            else:
+                postings[token] = {}
+                doc_freq[token] = 0
+        if operator.lower() == 'and':
+            retrieved_docs = self.intersect_postings(postings, doc_freq)            
+        elif operator.lower() == 'or':       
+            retrieved_docs =  self.union_postings(postings)
+        else:
+            raise ValueError('Incorrect Boolean operator.')
+
+        if ir_model.lower() == 'boolean':
+            return retrieved_docs
+
+
+
